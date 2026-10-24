@@ -254,6 +254,13 @@ tr:hover td{background:var(--surface2);}
 .producto-precio-val{color:var(--accent);font-family:'Syne',sans-serif;font-weight:700;}
 
 .badge-suspendido{background:rgba(240,184,74,.12);color:var(--warn);border:1px solid rgba(240,184,74,.25);}
+/* Lista de equipos en modal cliente */
+.equipo-linea{display:flex;gap:8px;align-items:center;margin-bottom:6px;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);}
+.equipo-num{font-family:'Syne',sans-serif;font-weight:700;font-size:12px;color:var(--accent);min-width:22px;}
+.equipo-linea select{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);font-family:'DM Mono',monospace;font-size:12px;padding:5px 8px;min-width:120px;}
+.equipo-linea input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);font-family:'DM Mono',monospace;font-size:12px;padding:5px 8px;}
+.badge-mensual{background:rgba(74,138,240,.12);color:#4a8af0;border:1px solid rgba(74,138,240,.25);}
+.badge-quincenal{background:rgba(74,240,200,.12);color:var(--accent2);border:1px solid rgba(74,240,200,.25);}
 
 /* Alertas de recargas atrasadas */
 .alerta-rec-verde{background:rgba(200,240,74,.07);border:1px solid rgba(200,240,74,.2);}
@@ -697,10 +704,17 @@ service cloud.firestore {
       <div class="form-group"><label>Teléfono</label><input type="text" id="mc-telefono"></div>
       <div class="form-group"><label>Dirección</label><input type="text" id="mc-direccion"></div>
       <div class="form-group"><label>Zona</label><select id="mc-zona"></select></div>
-      <div class="form-group"><label>Equipos</label><input type="number" id="mc-equipos" min="1" value="1"></div>
       <div class="form-group"><label>Monto mensual ($)</label><input type="number" id="mc-monto" min="0" step="100"></div>
       <div class="form-group"><label>Fecha de inicio</label><input type="date" id="mc-inicio"></div>
       <div class="form-group"><label>Estado</label><select id="mc-estado"><option value="activo">Activo</option><option value="suspendido">Suspendido</option><option value="inactivo">Inactivo</option></select></div>
+    </div>
+    <!-- Lista de equipos -->
+    <div style="margin-top:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <div style="font-size:10px;color:var(--muted2);text-transform:uppercase;letter-spacing:.6px;">Equipos</div>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="agregarEquipoModal()">+ Agregar equipo</button>
+      </div>
+      <div id="mc-equipos-lista"></div>
     </div>
     <div style="margin-top:12px;">
       <div style="font-size:10px;color:var(--muted2);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px;">Horarios</div>
@@ -1473,7 +1487,7 @@ function logout(){
 function updateHeader(){
   document.getElementById('header-periodo').textContent=mesLabel(S.mesActual);
   const activos=S.clientes.filter(c=>c.estado==='activo'&&puedeVerCliente(c));
-  const eq=activos.reduce((s,c)=>s+(parseInt(c.equipos)||0),0);
+  const eq=activos.reduce((s,c)=>s+(cantEquipos(c)),0);
   document.getElementById('header-sub').textContent=`${activos.length} clientes · ${eq} equipos`;
 }
 
@@ -1532,7 +1546,7 @@ function renderDashboard(){
   let activos=S.clientes.filter(c=>c.estado==='activo'&&puedeVerCliente(c));
   activos=filtrarPorEmp(activos, dashEmpFiltro);
 
-  const eq=activos.reduce((s,c)=>s+(parseInt(c.equipos)||0),0);
+  const eq=activos.reduce((s,c)=>s+(cantEquipos(c)),0);
   const pendientes=activos.filter(c=>!pagadoEsteMes(c.id));
   const cobrado=S.pagos.filter(p=>p.mes===S.mesActual&&activos.find(c=>c.id===p.clienteId)).reduce((s,p)=>s+(parseFloat(p.monto)||0),0);
   const montoPend=pendientes.reduce((s,c)=>s+(parseFloat(c.monto)||0),0);
@@ -1735,7 +1749,7 @@ function renderClientes(){
         ${deuda>0?`<div><span class="deuda-chip">Debe $${deuda.toLocaleString('es-AR')}</span></div>`:''}
       </td>
       <td>${zonaBadge(c.zona)}</td>
-      <td><span style="color:var(--accent2);">${c.equipos||1}</span></td>
+      <td><span style="color:var(--accent2);">${cantEquipos(c)||1}</span></td>
       <td style="color:var(--muted2);font-size:11px;">${c.telefono||'—'}</td>
       <td style="color:var(--muted2);font-size:11px;">${c.horarios||'—'}</td>
       <td><span class="badge ${estadoBadge}">${c.estado}</span></td>
@@ -1748,6 +1762,48 @@ function renderClientes(){
       </td>
     </tr>`;
   }).join('');
+}
+
+// Lista temporal de equipos mientras se edita el modal de cliente
+let equiposModal = [];
+
+/** Renderiza la lista de equipos dentro del modal */
+function renderEquiposModal(){
+  const div = document.getElementById('mc-equipos-lista');
+  if(!equiposModal.length){
+    div.innerHTML='<div style="color:var(--muted2);font-size:11px;padding:6px 0;">Sin equipos. Agregá al menos uno.</div>';
+    return;
+  }
+  div.innerHTML = equiposModal.map((eq,i)=>`
+    <div class="equipo-linea">
+      <span class="equipo-num">#${i+1}</span>
+      <select onchange="equiposModal[${i}].modalidad=this.value">
+        <option value="quincenal" ${(eq.modalidad||'quincenal')==='quincenal'?'selected':''}>Quincenal</option>
+        <option value="mensual" ${eq.modalidad==='mensual'?'selected':''}>Mensual</option>
+      </select>
+      <input type="text" placeholder="Ubicación (opcional)" value="${eq.ubicacion||''}"
+        oninput="equiposModal[${i}].ubicacion=this.value">
+      <button class="btn btn-danger btn-sm btn-icon" type="button" onclick="eliminarEquipoModal(${i})">✕</button>
+    </div>`).join('');
+}
+
+/** Agrega un equipo nuevo a la lista */
+function agregarEquipoModal(){
+  equiposModal.push({ id: uid(), modalidad:'quincenal', ubicacion:'' });
+  renderEquiposModal();
+}
+
+/** Elimina un equipo de la lista */
+function eliminarEquipoModal(idx){
+  if(equiposModal.length<=1){ alert('El cliente debe tener al menos un equipo'); return; }
+  equiposModal.splice(idx,1);
+  renderEquiposModal();
+}
+
+/** Retorna la cantidad de equipos de un cliente (soporta lista y número legacy) */
+function cantEquipos(c){
+  if(Array.isArray(c.equiposLista) && c.equiposLista.length) return c.equiposLista.length;
+  return parseInt(c.equipos)||0;
 }
 
 /** Abre el modal de creación/edición de cliente */
@@ -1774,8 +1830,14 @@ function openModalCliente(id){
     document.getElementById('mc-telefono').value=c.telefono||'';
     document.getElementById('mc-direccion').value=c.direccion||'';
     document.getElementById('mc-zona').value=c.zona||'';
-    document.getElementById('mc-equipos').value=c.equipos||1;
     document.getElementById('mc-monto').value=c.monto||'';
+    // Cargar equipos — migrar clientes viejos que tienen número simple
+    if(Array.isArray(c.equiposLista) && c.equiposLista.length){
+      equiposModal = JSON.parse(JSON.stringify(c.equiposLista));
+    } else {
+      const cant = cantEquipos(c)||1;
+      equiposModal = Array.from({length:cant},()=>({ id:uid(), modalidad:'quincenal', ubicacion:'' }));
+    }
     document.getElementById('mc-inicio').value=c.inicio||hoy();
     document.getElementById('mc-estado').value=c.estado||'activo';
     document.getElementById('mc-notas').value=c.notas||'';
@@ -1810,14 +1872,15 @@ function openModalCliente(id){
     document.getElementById('mc-titulo').textContent='Nuevo cliente';
     document.getElementById('mc-btn-eliminar').style.display='none';
     ['mc-numero','mc-nombre','mc-telefono','mc-direccion','mc-notas','mc-monto'].forEach(i=>document.getElementById(i).value='');
-    document.getElementById('mc-equipos').value=1;
     document.getElementById('mc-estado').value='activo';
     document.getElementById('mc-zona').value='';
     tpState.abre={h:9,m:0};
     tpState.cierra={h:18,m:0};
     document.getElementById('mc-tareas-wrap').style.display='none';
+    equiposModal = [{ id:uid(), modalidad:'quincenal', ubicacion:'' }];
   }
 
+  renderEquiposModal();
   updateTimePicker('abre');
   updateTimePicker('cierra');
   document.getElementById('modal-cliente').classList.add('open');
@@ -1838,7 +1901,8 @@ async function guardarCliente(){
     direccion:document.getElementById('mc-direccion').value.trim(),
     horarios,
     zona:document.getElementById('mc-zona').value,
-    equipos:parseInt(document.getElementById('mc-equipos').value)||1,
+    equiposLista: equiposModal,
+    equipos: equiposModal.length, // campo legacy para compatibilidad
     monto:parseFloat(document.getElementById('mc-monto').value)||0,
     inicio:document.getElementById('mc-inicio').value,
     estado:document.getElementById('mc-estado').value,
@@ -1983,7 +2047,7 @@ function renderZonas(){
   grid.innerHTML=zonas.map(z=>{
     const zStr=`${emp.numero}-${z}`;
     const clientes=S.clientes.filter(c=>c.zona===zStr&&c.estado==='activo');
-    const eq=clientes.reduce((s,c)=>s+(parseInt(c.equipos)||0),0);
+    const eq=clientes.reduce((s,c)=>s+(cantEquipos(c)),0);
     return `<div class="zona-card">
       <div class="zona-card-header">
         <div class="zona-name-big">${nombreEmpleado(emp).split(' ')[0]} ${zStr}</div>
@@ -1997,7 +2061,7 @@ function renderZonas(){
                   <div style="font-size:12px;">${c.nombre}</div>
                   <div style="font-size:10px;color:var(--muted2);">${c.direccion||''} ${c.horarios?'· '+c.horarios:''}</div>
                 </div>
-                <span style="color:var(--accent2);font-size:11px;">${c.equipos}eq.</span>
+                <span style="color:var(--accent2);font-size:11px;">${cantEquipos(c)}eq.</span>
               </div>`).join('')
           : '<div style="color:var(--muted2);font-size:11px;padding:4px 0;">Sin clientes activos</div>'
         }
@@ -2075,7 +2139,7 @@ function renderRecargas(){
                 <div style="font-size:10px;opacity:.75;margin-top:1px;">
                   ${c.direccion?`📍 ${c.direccion}`:''}
                   ${c.telefono?` · 📞 ${c.telefono}`:''}
-                  · 📦 ${c.equipos||1} equipo(s)
+                  · 📦 ${cantEquipos(c)||1} equipo(s)
                 </div>
               </label>
             </div>
@@ -3274,7 +3338,9 @@ function convertirACliente(){
   document.getElementById('mc-telefono').value = p.telefono||'';
   document.getElementById('mc-direccion').value = p.direccion||'';
   document.getElementById('mc-zona').value = p.zona||'';
-  document.getElementById('mc-equipos').value = p.equipos||1;
+  // Precargar equipos desde el pipeline
+  equiposModal = Array.from({length:parseInt(p.equipos)||1},()=>({ id:uid(), modalidad:'quincenal', ubicacion:'' }));
+  renderEquiposModal();
   // Al guardar el cliente, el admin puede eliminarlo del pipeline manualmente
 }
 
